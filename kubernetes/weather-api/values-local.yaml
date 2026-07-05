@@ -1,0 +1,31 @@
+# Local (kind + LocalStack) overrides.
+appEnv: local
+
+image:
+  repository: weather-api # loaded into kind with `kind load docker-image`
+  tag: dev
+  pullPolicy: IfNotPresent
+
+ingress:
+  host: "" # catch-all so the API Gateway proxy needs no Host header rewrite
+  annotations:
+    # LocalStack Community stores but does not ENFORCE API Gateway authorizers
+    # (Pro feature), so locally ingress-nginx calls the same authorizer Lambda
+    # (via its /authz HTTP route) before letting a request through. The auth
+    # decision is made by the exact code that protects the API in AWS.
+    # __AUTH_URL__ is substituted by scripts/deploy.sh (Terraform output).
+    nginx.ingress.kubernetes.io/auth-url: "__AUTH_URL__"
+    nginx.ingress.kubernetes.io/auth-response-headers: "X-Auth-Client-Id,X-Auth-Scope"
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 60
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 96Mi
+  limits:
+    cpu: 300m
+    memory: 192Mi

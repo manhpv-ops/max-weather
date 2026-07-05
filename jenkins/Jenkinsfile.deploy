@@ -1,0 +1,125 @@
+// Deploy weather-api to Kubernetes with Helm: staging first, verify, then a
+// manual approval gate before the identical command runs against production.
+// (Requirement 5: incremental deployment to production after successful
+// staging tests.)
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+    }
+
+    parameters {
+        string(name: 'IMAGE_TAG', defaultValue: '', description: 'Immutable image tag (git SHA) from the build pipeline')
+        booleanParam(name: 'DEPLOY_PROD', defaultValue: true, description: 'Continue to production after staging verification + approval')
+    }
+
+    environment {
+        AWS_REGION   = 'ap-southeast-1'
+        ECR_REGISTRY = credentials('ecr-registry-host')
+        IMAGE_REPO   = 'max-weather/weather-api'
+        CHART_DIR    = 'kubernetes/weather-api'
+        RELEASE      = 'weather-api'
+        NAMESPACE    = 'weather'
+    }
+
+    stages {
+        stage('Validate') {
+            steps {
+                script {
+                    if (!params.IMAGE_TAG) { error('IMAGE_TAG is required') }
+                }
+                sh "helm lint ${CHART_DIR} -f ${CHART_DIR}/values.yaml -f ${CHART_DIR}/values-stg.yaml"
+            }
+        }
+
+        stage('Deploy: staging') {
+            steps {
+                sh """
+                    aws eks update-kubeconfig --name max-weather-stg --region ${AWS_REGION} --alias stg
+                    helm upgrade --install ${RELEASE} ${CHART_DIR} \
+                        --kube-context stg \
+                        --namespace ${NAMESPACE} --create-namespace \
+                        -f ${CHART_DIR}/values.yaml \
+                        -f ${CHART_DIR}/values-stg.yaml \
+                        --set image.repository=${ECR_REGISTRY}/${IMAGE_REPO} \
+                        --set image.tag=${IMAGE_TAG} \
+                        --wait --timeout 5m --atomic
+                """
+            }
+        }
+
+        stage('Verify: staging') {
+            steps {
+                // Rollout health is guaranteed by --wait --atomic; verify the
+                // full request path: OAuth2 token -> API Gateway -> ingress -> app.
+                withCredentials([usernamePassword(credentialsId: 'weather-oauth-stg', usernameVariable: 'CLIENT_ID', passwordVariable: 'CLIENT_SECRET')]) {
+                    sh '''
+                        TOKEN=$(curl -fsS -X POST "$STG_TOKEN_URL" \
+                            -H "Content-Type: application/x-www-form-urlencoded" \
+                            -u "$CLIENT_ID:$CLIENT_SECRET" \
+                            -d "grant_type=client_credentials" | jq -r .access_token)
+
+                        # Must reject without a token
+                        test "$(curl -s -o /dev/null -w '%{http_code}' "$STG_API_URL/v1/forecast?city=Singapore")" = "401"
+
+                        # Must succeed with a token
+                        curl -fsS -H "Authorization: Bearer $TOKEN" "$STG_API_URL/v1/forecast?city=Singapore" | jq -e .forecast
+                    '''
+                }
+            }
+        }
+
+        stage('Approve production release') {
+            when { expression { params.DEPLOY_PROD } }
+            steps {
+                timeout(time: 1, unit: 'DAYS') {
+                    input message: "Staging verified for ${params.IMAGE_TAG}. Promote to PRODUCTION?", ok: 'Deploy to prod'
+                }
+            }
+        }
+
+        stage('Deploy: production') {
+            when { expression { params.DEPLOY_PROD } }
+            steps {
+                sh """
+                    aws eks update-kubeconfig --name max-weather-prod --region ${AWS_REGION} --alias prod
+                    helm upgrade --install ${RELEASE} ${CHART_DIR} \
+                        --kube-context prod \
+                        --namespace ${NAMESPACE} --create-namespace \
+                        -f ${CHART_DIR}/values.yaml \
+                        -f ${CHART_DIR}/values-prod.yaml \
+                        --set image.repository=${ECR_REGISTRY}/${IMAGE_REPO} \
+                        --set image.tag=${IMAGE_TAG} \
+                        --wait --timeout 10m --atomic
+                """
+            }
+        }
+
+        stage('Verify: production') {
+            when { expression { params.DEPLOY_PROD } }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'weather-oauth-prod', usernameVariable: 'CLIENT_ID', passwordVariable: 'CLIENT_SECRET')]) {
+                    sh '''
+                        TOKEN=$(curl -fsS -X POST "$PROD_TOKEN_URL" \
+                            -H "Content-Type: application/x-www-form-urlencoded" \
+                            -u "$CLIENT_ID:$CLIENT_SECRET" \
+                            -d "grant_type=client_credentials" | jq -r .access_token)
+                        curl -fsS -H "Authorization: Bearer $TOKEN" "$PROD_API_URL/v1/forecast?city=Singapore" | jq -e .forecast
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        failure {
+            // --atomic already rolled back the failed helm upgrade; this is
+            // just loud signalling.
+            echo "Deploy of ${params.IMAGE_TAG} failed — release was rolled back by helm --atomic."
+        }
+    }
+}

@@ -1,0 +1,19 @@
+# LocalStack Community (v4 — the last major line that boots without an auth
+# token). Attached to the `kind` docker network so pods and LocalStack can
+# reach each other by container IP.
+services:
+  localstack:
+    image: localstack/localstack:4
+    container_name: localstack
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=apigateway,lambda,iam,sts,logs,cloudwatch,s3
+      - DEBUG=0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+networks:
+  default:
+    name: kind
+    external: true

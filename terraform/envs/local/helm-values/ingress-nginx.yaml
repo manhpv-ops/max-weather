@@ -1,0 +1,17 @@
+# ingress-nginx on kind: fixed NodePort so LocalStack's API Gateway proxy
+# integration has a stable upstream (kind node IP + 30080).
+controller:
+  service:
+    type: NodePort
+    nodePorts:
+      http: 30080
+      https: 30443
+  ingressClassResource:
+    name: nginx
+    default: true
+  admissionWebhooks:
+    enabled: true
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi

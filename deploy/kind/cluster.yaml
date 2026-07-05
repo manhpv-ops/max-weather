@@ -1,0 +1,15 @@
+# 3-node kind cluster (1 control-plane + 2 workers) so multi-replica spreading
+# and PodDisruptionBudgets behave like a real multi-node cluster.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: max-weather
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # ingress-nginx NodePort, exposed on the host for direct browsing/load
+      # tests; LocalStack reaches it via the node's container IP instead.
+      - containerPort: 30080
+        hostPort: 8080
+        protocol: TCP
+  - role: worker
+  - role: worker

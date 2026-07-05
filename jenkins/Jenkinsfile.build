@@ -1,0 +1,93 @@
+// Build & publish the weather-api container image.
+// Tags are immutable (git SHA); the deploy pipeline consumes the tag.
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+    }
+
+    parameters {
+        string(name: 'GIT_BRANCH', defaultValue: 'main', description: 'Branch or tag to build')
+    }
+
+    environment {
+        AWS_REGION   = 'ap-southeast-1'
+        ECR_REGISTRY = credentials('ecr-registry-host') // e.g. <account>.dkr.ecr.ap-southeast-1.amazonaws.com
+        IMAGE_REPO   = 'max-weather/weather-api'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout([
+                    $class: 'GitSCM',
+                    branches: [[name: "${params.GIT_BRANCH}"]],
+                    userRemoteConfigs: [[url: 'https://github.com/<org>/max-weather.git', credentialsId: 'github-token']],
+                ])
+                script {
+                    env.IMAGE_TAG = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
+                }
+            }
+        }
+
+        stage('Skip if already published') {
+            steps {
+                script {
+                    // Immutable tags: if this SHA is already in ECR there is nothing to do.
+                    env.SHOULD_BUILD = sh(
+                        script: "aws ecr describe-images --region ${AWS_REGION} --repository-name ${IMAGE_REPO} --image-ids imageTag=${IMAGE_TAG}",
+                        returnStatus: true
+                    ) != 0 ? 'true' : 'false'
+                }
+            }
+        }
+
+        stage('Build image') {
+            when { environment name: 'SHOULD_BUILD', value: 'true' }
+            steps {
+                sh """
+                    DOCKER_BUILDKIT=1 docker build \
+                        --pull \
+                        -t ${ECR_REGISTRY}/${IMAGE_REPO}:${IMAGE_TAG} \
+                        app/
+                """
+            }
+        }
+
+        stage('Smoke test image') {
+            when { environment name: 'SHOULD_BUILD', value: 'true' }
+            steps {
+                sh """
+                    docker run -d --rm --name weather-smoke-${BUILD_NUMBER} -p 18000:8000 ${ECR_REGISTRY}/${IMAGE_REPO}:${IMAGE_TAG}
+                    for i in \$(seq 1 15); do
+                        curl -fsS http://localhost:18000/healthz && break || sleep 1
+                    done
+                    curl -fsS http://localhost:18000/healthz
+                    docker stop weather-smoke-${BUILD_NUMBER}
+                """
+            }
+        }
+
+        stage('Push to ECR') {
+            when { environment name: 'SHOULD_BUILD', value: 'true' }
+            steps {
+                sh """
+                    aws ecr get-login-password --region ${AWS_REGION} \
+                        | docker login --username AWS --password-stdin ${ECR_REGISTRY}
+                    docker push ${ECR_REGISTRY}/${IMAGE_REPO}:${IMAGE_TAG}
+                    docker rmi ${ECR_REGISTRY}/${IMAGE_REPO}:${IMAGE_TAG} || true
+                """
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Published ${ECR_REGISTRY}/${IMAGE_REPO}:${IMAGE_TAG}"
+        }
+    }
+}

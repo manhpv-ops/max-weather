@@ -1,0 +1,9 @@
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+backend.hcl
+terraform/modules/auth-lambdas/.build/
+__pycache__/
+.venv/
+*.pyc

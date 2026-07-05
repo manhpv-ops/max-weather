@@ -1,0 +1,159 @@
+{
+  "info": {
+    "name": "Max Weather API",
+    "description": "OAuth2 (client_credentials) demonstration against the Max Weather API. Works against the local simulation (LocalStack token service) and AWS (Cognito /oauth2/token) by switching environments.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 - Get token (valid client)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('token issued', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('bearer token present', () => pm.expect(body.access_token).to.be.a('string'));",
+              "pm.environment.set('access_token', body.access_token);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            { "key": "grant_type", "value": "client_credentials" },
+            { "key": "client_id", "value": "{{client_id}}" },
+            { "key": "client_secret", "value": "{{client_secret}}" },
+            { "key": "scope", "value": "weather/read" }
+          ]
+        },
+        "url": { "raw": "{{token_url}}", "host": ["{{token_url}}"] }
+      }
+    },
+    {
+      "name": "02 - Forecast with valid token (200)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('authorized request succeeds', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('forecast payload present', () => pm.expect(body.forecast).to.exist);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+        "url": {
+          "raw": "{{api_base_url}}/v1/forecast?city=Singapore",
+          "host": ["{{api_base_url}}"],
+          "path": ["v1", "forecast"],
+          "query": [{ "key": "city", "value": "Singapore" }]
+        }
+      }
+    },
+    {
+      "name": "03 - Forecast without token (401)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('unauthenticated request rejected', () => pm.response.to.have.status(401));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{api_base_url}}/v1/forecast?city=Singapore",
+          "host": ["{{api_base_url}}"],
+          "path": ["v1", "forecast"],
+          "query": [{ "key": "city", "value": "Singapore" }]
+        }
+      }
+    },
+    {
+      "name": "04 - Forecast with tampered token (401)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('invalid signature rejected', () => pm.response.to.have.status(401));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}tampered" }],
+        "url": {
+          "raw": "{{api_base_url}}/v1/forecast?city=Singapore",
+          "host": ["{{api_base_url}}"],
+          "path": ["v1", "forecast"],
+          "query": [{ "key": "city", "value": "Singapore" }]
+        }
+      }
+    },
+    {
+      "name": "05 - Get token (client without read scope)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('token issued', () => pm.response.to.have.status(200));",
+              "pm.environment.set('noscope_token', pm.response.json().access_token);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            { "key": "grant_type", "value": "client_credentials" },
+            { "key": "client_id", "value": "{{noscope_client_id}}" },
+            { "key": "client_secret", "value": "{{noscope_client_secret}}" }
+          ]
+        },
+        "url": { "raw": "{{token_url}}", "host": ["{{token_url}}"] }
+      }
+    },
+    {
+      "name": "06 - Forecast with disallowed scope (403)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.test('missing weather/read scope rejected', () => pm.response.to.have.status(403));"]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{noscope_token}}" }],
+        "url": {
+          "raw": "{{api_base_url}}/v1/forecast?city=Singapore",
+          "host": ["{{api_base_url}}"],
+          "path": ["v1", "forecast"],
+          "query": [{ "key": "city", "value": "Singapore" }]
+        }
+      }
+    }
+  ]
+}

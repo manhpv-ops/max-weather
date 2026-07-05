@@ -1,0 +1,5 @@
+# Copy to backend.hcl and fill in, then: terraform init -backend-config=backend.hcl
+bucket         = "<your-terraform-state-bucket>"   # created by envs/bootstrap
+region         = "ap-southeast-1"
+encrypt        = true
+dynamodb_table = "max-weather-tf-lock"

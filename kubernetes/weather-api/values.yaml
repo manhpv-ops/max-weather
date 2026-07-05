@@ -1,0 +1,49 @@
+# Defaults shared by every environment; values-<env>.yaml layers the deltas.
+
+nameOverride: ""
+appEnv: local
+
+replicaCount: 2 # only used when autoscaling.enabled=false
+
+image:
+  repository: weather-api
+  tag: "" # set per deploy (git SHA); defaults to Chart.appVersion
+  pullPolicy: IfNotPresent
+
+containerPort: 8000
+
+extraEnv: {}
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: true
+  className: nginx
+  host: "" # empty = catch-all (local); set per env
+  path: /
+  annotations: {}
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 60
+  targetMemoryUtilizationPercentage: null
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []

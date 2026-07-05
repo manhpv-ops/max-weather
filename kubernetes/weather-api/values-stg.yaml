@@ -1,0 +1,13 @@
+appEnv: stg
+
+image:
+  repository: "" # <account>.dkr.ecr.<region>.amazonaws.com/max-weather/weather-api — set by CI
+  pullPolicy: IfNotPresent
+
+ingress:
+  host: "" # API Gateway (VPC Link -> internal NLB) fronts this; no public host
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 60
